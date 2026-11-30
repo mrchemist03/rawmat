@@ -26,6 +26,7 @@ const translations = new Map<string, string>([
   ["shipment was delivered", "تم تسليم الشحنة"],
   ["shipment delivered successfully", "تم تسليم الشحنة"],
   ["delivered to consignee", "تم تسليم الشحنة إلى المستلم"],
+  ["collected by consignee", "استلم المستلم الشحنة"],
   ["delivery attempted", "تمت محاولة توصيل الشحنة"],
   ["delivery failed", "تعذّر توصيل الشحنة"],
   ["on hold - awaiting correct delivery address", "الشحنة معلّقة بانتظار عنوان توصيل صحيح"],

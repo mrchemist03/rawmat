@@ -137,6 +137,7 @@ const descriptions = new Map<string, ShipmentStatus>([
   ["delivered", "delivered"], ["shipment delivered", "delivered"], ["shipment has been delivered", "delivered"], ["تم التسليم", "delivered"],
   ["shipment was delivered", "delivered"], ["shipment delivered successfully", "delivered"],
   ["delivered to consignee", "delivered"], ["تم تسليم الشحنة", "delivered"],
+  ["collected by consignee", "delivered"],
   ["delivery attempted", "exception"], ["delivery failed", "exception"], ["تعذر التسليم", "exception"],
   ["returned to sender", "returned"], ["shipment returned to sender", "returned"], ["تم الإرجاع إلى المرسل", "returned"],
 ])

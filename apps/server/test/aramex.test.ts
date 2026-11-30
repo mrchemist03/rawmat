@@ -138,6 +138,8 @@ test.each(["soap", "json"])("maps carrier movement and delivery descriptions thr
     ["Shipment Out for Delivery", "out_for_delivery"],
     ["Shipment Delivered", "delivered"],
     ["Shipment delivered successfully", "delivered"],
+    ["Collected by Consignee", "delivered"],
+    ["COLLECTED   BY CONSIGNEE.", "delivered"],
     ["تم تسليم الشحنة", "delivered"],
     ["Delivery attempted", "exception"],
     ["Shipment charges paid", null],

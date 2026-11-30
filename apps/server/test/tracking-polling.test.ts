@@ -138,6 +138,8 @@ test.each([
   ["Received at Origin Facility", "تم استلام الشحنة في مركز الإرسال"],
   ["Pickup Scheduled", "تمت جدولة استلام الشحنة من المرسل"],
   ["Pickup Completed", "تم استلام الشحنة من المرسل"],
+  ["Collected by Consignee", "استلم المستلم الشحنة"],
+  ["  COLLECTED   BY CONSIGNEE. ", "استلم المستلم الشحنة"],
   ["On Hold - Awaiting Correct Delivery Address", "الشحنة معلّقة بانتظار عنوان توصيل صحيح"],
   ["  ON HOLD – Awaiting   Correct Delivery Address. ", "الشحنة معلّقة بانتظار عنوان توصيل صحيح"],
   ["  DELIVERY   SCHEDULED. ", "تمت جدولة التوصيل"],
@@ -162,7 +164,7 @@ test.each([
   expect(stored.db.select().from(notificationOutbox).all()).toHaveLength(1)
 })
 
-test("reconciles saved unclassified Aramex events and progresses automatically through transit and delivery", async () => {
+test.each(["Shipment Delivered", "Collected by Consignee"])("reconciles saved unclassified Aramex events and progresses through transit to %s", async (deliveryDescription) => {
   const recipient = randomUUID()
   stored.db.insert(notificationRecipients).values({ id: recipient, name: "Fixture", phone: "+12025550111", active: true }).run()
   stored.db.insert(notificationRules).values({ event: "shipment.updated", enabled: true, recipientIds: [recipient] }).run()
@@ -206,11 +208,14 @@ test("reconciles saved unclassified Aramex events and progresses automatically t
   time += interval
   await worker.run()
   expect(shipment().status).toBe("in_transit")
-  history.push({ code: "DELIVERED_FIXTURE", description: "Shipment Delivered", occurredAt: time + interval - 5 },
+  history.push({ code: "DELIVERED_FIXTURE", description: deliveryDescription, occurredAt: time + interval - 5 },
     { code: "PAID_AFTER_FIXTURE", description: "Shipment charges paid", occurredAt: time + interval - 1 })
   time += interval
   await worker.run()
   expect(shipment()).toMatchObject({ status: "delivered", receivedAt: null })
+  expect(repo.detail(actor, id)?.events).toContainEqual(expect.objectContaining({
+    status: "delivered", description: deliveryDescription === "Collected by Consignee" ? "استلم المستلم الشحنة" : "تم تسليم الشحنة",
+  }))
   expect(stored.db.select().from(notificationOutbox).all()).toHaveLength(2)
   expect(stored.db.select().from(stockMovements).all()).toHaveLength(0)
   const attempts = http.mock.calls.length
