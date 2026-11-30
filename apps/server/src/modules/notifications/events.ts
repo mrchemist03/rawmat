@@ -90,8 +90,8 @@ function shipmentMessage(db: Connection, id: string, awb: string, fallback: stri
 }
 
 export function publishShipment(db: Connection, row: { id: string; trackingNumber: string; status: ShipmentStatus },
-  status: ShipmentStatus, revision: number, time: number) {
-  if (status === row.status) return
+  status: ShipmentStatus, revision: number, time: number, options: { includeUnchanged?: boolean } = {}) {
+  if (status === row.status && !options.includeUnchanged) return
   const awb = row.trackingNumber
   const message = shipmentMessage(db, row.id, awb, shipmentStatusLabels[status])
   const specificEvent = status === "delivered" ? "shipment.delivered" : status === "exception" ? "shipment.attention" : undefined

@@ -127,14 +127,16 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
 }
 
 function ShipmentAction({ item, action, onClose, onSaved }: {
-  item: ShipmentDetail; action: "tracking" | "receipt"; onClose: () => void; onSaved: () => void
+  item: ShipmentDetail; action: "tracking" | "receipt"; onClose: () => void; onSaved: (notify: boolean) => void
 }) {
-  const editor = useEditor(`${path}/${item.id}/${action}`, undefined, onSaved)
+  const [notify, setNotify] = useState(false)
+  const editor = useEditor(`${path}/${item.id}/${action}`, undefined, () => onSaved(notify))
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
     const result = action === "tracking" ? shipmentUpdateSchema.safeParse({
       revision: item.revision, status: fields.get("status"), location: fields.get("location"), description: fields.get("description"),
+      notify: fields.has("notify"),
     }) : shipmentReceiptSchema.safeParse({
       revision: item.revision, items: item.items.map(({ id }) => ({ itemId: id, quantity: fields.get(id) })),
     })
@@ -153,6 +155,9 @@ function ShipmentAction({ item, action, onClose, onSaved }: {
       <label><span id="shipment-description-label">وصف الحالة</span>
         <textarea name="description" aria-labelledby="shipment-description-label" maxLength={500} required defaultValue={item.lastEvent.description} />
       </label>
+      <label className="checkbox"><input type="checkbox" name="notify" checked={notify} onChange={(event) => setNotify(event.target.checked)}
+        disabled={editor.busy} /> إرسال هذا التحديث إلى واتساب</label>
+      <p className="table-note">إلى مستلمي التنبيه المفعّلين في الإعدادات، حتى إن بقيت الحالة نفسها. اتركه دون تحديد لحفظ التحديث فقط.</p>
     </> : <>
       <h3>{item.status === "returned" ? "تأكيد الاستلام في المصدر" : "تأكيد الاستلام في الوجهة"}</h3>
       <p>أدخل الكمية التي وصلت لكل بند. سجّل 0 للبند الذي لم يصل. يغلق التأكيد الشحنة.</p>
@@ -201,7 +206,9 @@ function ShipmentDetails({ item, onClose, onEdit, changed }: {
       {line.receivedQuantity !== null && <> · المستلم <bdi>{line.receivedQuantity}</bdi></>}
     </li>)}</ul>
     {action && <ShipmentAction item={item} action={action} onClose={() => setAction(undefined)}
-      onSaved={() => changed(action === "tracking" ? "تم تحديث حالة الشحنة." : "تم تأكيد استلام الشحنة.")} />}
+      onSaved={(notify) => changed(action === "tracking"
+        ? notify ? "تم حفظ التحديث وطلب إرسال واتساب حسب إعدادات التنبيهات." : "تم حفظ التحديث دون إرسال واتساب."
+        : "تم تأكيد استلام الشحنة.")} />}
     {!action && <div className="actions purchase-actions">
       {item.edit && <button type="button" onClick={onEdit}>تعديل الشحنة</button>}
       {item.actions.update && <button type="button" onClick={() => setAction("tracking")}>تحديث يدوي</button>}

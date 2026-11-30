@@ -305,13 +305,18 @@ export function createShipmentRepository(db: AppDatabase, now: () => number, aut
         const event = provider.event(input.status, input.description, input.location, now())
         const latest = tx.select().from(trackingEvents).where(activeEvents(id))
           .orderBy(desc(trackingEvents.occurredAt), desc(trackingEvents.revision)).limit(1).get()
-        if (latest && latest.status === event.status && latest.description === event.description && latest.location === event.location) return "saved"
+        if (latest && latest.status === event.status && latest.description === event.description && latest.location === event.location) {
+          // Use the saved revision so repeated submissions cannot enqueue the same update twice.
+          if (input.notify === true) publishShipment(tx, row, input.status, row.revision, now(), { includeUnchanged: true })
+          return "saved"
+        }
         const revision = row.revision + 1
         if (latest) event.occurredAt = Math.max(event.occurredAt, latest.occurredAt + 1)
         tx.update(shipments).set({ revision, status: input.status, trackingChangedAt: now() }).where(eq(shipments.id, id)).run()
         addEvent(tx, id, revision, event)
-        audit(tx, actor, id, "shipment_tracking_updated", { status: input.status, revision })
-        publishShipment(tx, row, input.status, revision, event.occurredAt)
+        audit(tx, actor, id, "shipment_tracking_updated", { status: input.status, revision,
+          notification: input.notify === undefined ? "on_status_change" : input.notify ? "requested" : "skipped" })
+        if (input.notify !== false) publishShipment(tx, row, input.status, revision, event.occurredAt, { includeUnchanged: input.notify === true })
         return "saved"
       }, { behavior: "immediate" })
     },

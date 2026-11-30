@@ -33,7 +33,7 @@ export const shipmentEditSchema = shipmentFields.extend({ revision }).refine((ro
 
 export const shipmentUpdateSchema = z.strictObject({
   revision, status: shipmentStatus.exclude(["registered"]), location: z.string().trim().max(120),
-  description: z.string().trim().min(1).max(500),
+  description: z.string().trim().min(1).max(500), notify: z.boolean().optional(),
 })
 const receiptQuantity = z.string().max(338).regex(/^\d{1,10}(?:\.\d{1,325})?$/)
 export const shipmentReceiptSchema = z.strictObject({

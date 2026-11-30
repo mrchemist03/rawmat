@@ -120,3 +120,62 @@ test("preserves a later genuine exception after recovery rather than suppressing
     expect(new Set(rows.map(({ dedupeKey }) => dedupeKey)).size).toBe(3)
   } finally { stored.close() }
 })
+
+test.each(["delivered", "exception"] as const)("honors manual opt-in for %s without overlapping recipients or duplicate replays", async (status) => {
+  const stored = fixture()
+  try {
+    const { db, repo, actor, id, recipients } = stored
+    const specific = status === "delivered" ? "shipment.delivered" : "shipment.attention"
+    db.insert(notificationRules).values([
+      { event: "shipment.updated", enabled: true, recipientIds: [recipients[0]!.id, recipients[1]!.id] },
+      { event: specific, enabled: true, recipientIds: [recipients[0]!.id, recipients[2]!.id, recipients[3]!.id] },
+    ]).run()
+    const update = { revision: 1, status, description: "تحديث يدوي تجريبي", location: "مركز تجريبي", notify: true }
+    expect(repo.update(actor, id, update)).toBe("saved")
+    const rows = db.select().from(notificationOutbox).all()
+    expect(rows).toHaveLength(2)
+    const selected = rows.flatMap(({ recipients }) => recipients.map(({ id }) => id))
+    expect(selected.sort()).toEqual(recipients.slice(0, 3).map(({ id }) => id).sort())
+    expect(new Set(selected).size).toBe(selected.length)
+    expect(repo.update(actor, id, update)).toBe("stale_shipment")
+    stored.advance()
+    const send = async (_url: string | URL | Request, options?: RequestInit) => {
+      const body = JSON.parse(String(options?.body))
+      return Response.json({ accepted: true, id: body.id })
+    }
+    await createNotificationWorker(db, { url: new URL("https://receiver.example.invalid"), key: Buffer.alloc(32, 17) }, stored.now, send).run()
+    if (status === "exception") {
+      expect(repo.update(actor, id, { ...update, revision: 2 })).toBe("saved")
+    }
+    expect(db.select().from(notificationOutbox).all()).toHaveLength(2)
+    expect(db.select().from(notificationOutbox).all().every(({ state, attempts }) => state === "sent" && attempts === 1)).toBe(true)
+  } finally { stored.close() }
+})
+
+test.each(["disabled", "inactive"])("manual opt-in does not bypass an %s notification configuration", (mode) => {
+  const stored = fixture()
+  try {
+    const { db, repo, actor, id, recipients } = stored
+    db.insert(notificationRules).values({ event: "shipment.updated", enabled: mode !== "disabled",
+      recipientIds: [recipients[mode === "inactive" ? 3 : 0]!.id] }).run()
+    expect(repo.update(actor, id, { revision: 1, status: "in_transit", description: "Fixture", location: "", notify: true })).toBe("saved")
+    expect(db.select().from(notificationOutbox).all()).toHaveLength(0)
+  } finally { stored.close() }
+})
+
+test("manual opt-out leaves later automatic carrier notifications enabled", async () => {
+  const stored = fixture()
+  try {
+    const { db, repo, actor, id, recipients } = stored
+    db.insert(notificationRules).values({ event: "shipment.updated", enabled: true, recipientIds: [recipients[0]!.id] }).run()
+    expect(repo.update(actor, id, { revision: 1, status: "in_transit", description: "Fixture", location: "", notify: false })).toBe("saved")
+    expect(db.select().from(notificationOutbox).all()).toHaveLength(0)
+    stored.advance()
+    const poller = createTrackingPoller(db, { track: async () => [{ awb: "ROUTING001", events: [{ status: "out_for_delivery",
+      code: "MOVEMENT", description: "Out for delivery", location: "Fixture", occurredAt: stored.now() - 1 }],
+    }] }, stored.now)
+    await poller.run()
+    expect(db.select().from(notificationOutbox).all()).toHaveLength(1)
+    expect(db.select().from(notificationOutbox).get()?.message).toContain("آخر تحديث : خرجت الشحنة للتوصيل")
+  } finally { stored.close() }
+})

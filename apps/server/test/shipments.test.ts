@@ -7,7 +7,8 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest"
 import { buildApp } from "../src/app.js"
 import { readServerConfig } from "../src/config.js"
 import { openDatabase } from "../src/db/database.js"
-import { auditLog, branches, categories, materials, notificationOutbox, stockMovements, units, users } from "../src/db/schema.js"
+import { auditLog, branches, categories, materials, notificationOutbox, notificationRecipients, notificationRules,
+  stockMovements, units, users } from "../src/db/schema.js"
 import { hashPassword } from "../src/modules/auth/passwords.js"
 import { ManualProvider } from "../src/modules/shipments/tracking.js"
 import { createShipmentRepository } from "../src/modules/shipments/repository.js"
@@ -282,4 +283,41 @@ test("keeps paginated shipment contents isolated and exports all rows across con
   const records = parse(csv.body, { columns: true, bom: true })
   expect(records).toHaveLength(501)
   for (const row of records) expect(row["محتويات الشحنة"]).toBe(expected.get(row["رقم التتبع"]))
+})
+
+test("accepts an explicit WhatsApp choice for manual tracking and queues an unchanged saved update only once", async () => {
+  const recipient = randomUUID()
+  db.db.insert(notificationRecipients).values({ id: recipient, name: "Fixture", phone: "+12025550119", active: true }).run()
+  db.db.insert(notificationRules).values(["shipment.updated", "shipment.delivered"].map((event) => ({
+    event: event as "shipment.updated" | "shipment.delivered", enabled: true, recipientIds: [recipient],
+  }))).run()
+  const created = await post("sender", path, { ...shipment, trackingNumber: "MANUALNOTICE001",
+    items: [{ kind: "description", description: "مستندات تجريبية", quantity: 1 }] })
+  expect(created.statusCode).toBe(201)
+  const url = path + "/" + created.json().id
+  const notices = () => db.db.select().from(notificationOutbox).all().filter(({ data }) => data.awb === "MANUALNOTICE001")
+  const update = { revision: 1, status: "in_transit", location: "مركز تجريبي", description: "Received at Origin Facility", notify: false }
+  expect((await post("sender", url + "/tracking", { ...update, notify: "false" })).statusCode).toBe(400)
+  expect((await post("unrelated", url + "/tracking", { ...update, notify: true })).statusCode).toBe(404)
+  expect((await post("sender", url + "/tracking", update)).statusCode).toBe(204)
+  expect(notices()).toHaveLength(0)
+  expect((await get("sender", url)).json()).toMatchObject({ status: "in_transit", revision: 2 })
+  const saved = { ...update, revision: 2, notify: true }
+  expect((await post("sender", url + "/tracking", saved)).statusCode).toBe(204)
+  expect(notices()).toHaveLength(1)
+  expect(notices()[0]?.message).toContain("آخر تحديث : تم استلام الشحنة في مركز الإرسال")
+  expect(notices()[0]?.message).toContain("مستندات تجريبية × 1")
+  const before = (await get("sender", url)).json()
+  expect((await post("sender", url + "/tracking", saved)).statusCode).toBe(204)
+  expect((await get("sender", url)).json()).toEqual(before)
+  expect(notices()).toHaveLength(1)
+  const changed = { ...saved, description: "تحديث الموقع التجريبي", location: "مركز آخر" }
+  expect((await post("sender", url + "/tracking", changed)).statusCode).toBe(204)
+  expect(notices()).toHaveLength(2)
+  expect(notices().find(({ message }) => message.includes("تحديث الموقع التجريبي"))).toBeDefined()
+  expect((await post("sender", url + "/tracking", changed)).statusCode).toBe(409)
+  expect(notices()).toHaveLength(2)
+  expect((await post("sender", url + "/tracking", { ...changed, revision: 3, status: "delivered", notify: false })).statusCode).toBe(204)
+  expect((await get("sender", url)).json()).toMatchObject({ status: "delivered", revision: 4 })
+  expect(notices()).toHaveLength(2)
 })
