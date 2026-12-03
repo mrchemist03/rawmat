@@ -236,6 +236,34 @@ function ShipmentContents({ items }: { items: ShipmentContent[] }) {
   </div>
 }
 
+function TrackingNumberCopy({ value }: { value: string }) {
+  const [copying, setCopying] = useState(false)
+  const [feedback, setFeedback] = useState("")
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  async function copy() {
+    clearTimeout(timer.current)
+    setFeedback("")
+    setCopying(true)
+    try {
+      await navigator.clipboard.writeText(value)
+      setFeedback("تم النسخ")
+      timer.current = setTimeout(() => setFeedback(""), 2500)
+    } catch {
+      setFeedback("تعذّر النسخ. حدّد الرقم وانسخه يدويًا.")
+    } finally {
+      setCopying(false)
+    }
+  }
+
+  return <div className="shipment-number" data-no-row-toggle>
+    <button type="button" className="secondary compact shipment-copy" aria-label={`نسخ رقم التتبع ${value}`}
+      title="نسخ رقم التتبع" disabled={copying} onClick={() => void copy()}><bdi>{value}</bdi></button>
+    <span role="status" className="table-note shipment-copy-feedback">{feedback}</span>
+  </div>
+}
+
 function ExpandedShipment({ id, onClose, children }: { id: string; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -331,16 +359,24 @@ export function Shipments() {
         <option value="newest">الأحدث تسجيلًا</option><option value="dispatch">الأحدث إرسالًا</option>
       </select></label>
     </div>
+    <p className="table-note">اضغط رقم التتبع لنسخه، أو بقية السطر لعرض التفاصيل.</p>
     <Listing data={{ ...list, search(value) { show(); list.search(value) }, setPage(value) { show(); list.setPage(value) } }}>
       {list.result?.items.length ? <div className="table-scroll"><table>
         <thead><tr><th scope="col">رقم التتبع</th><th scope="col">المصدر</th><th scope="col">الوجهة</th><th scope="col">محتويات الشحنة</th>
           <th scope="col">تاريخ الإرسال</th><th scope="col">الحالة</th><th scope="col">آخر حدث</th></tr></thead>
-        <tbody>{list.result.items.map((item) => <Fragment key={item.id}><tr className={selected === item.id ? "shipment-row-expanded" : undefined}>
-          <th scope="row"><button id={`shipment-toggle-${item.id}`} className="secondary compact" aria-expanded={selected === item.id}
+        <tbody>{list.result.items.map((item) => <Fragment key={item.id}><tr className={`shipment-row${selected === item.id ? " shipment-row-expanded" : ""}`}
+          onClick={(event) => {
+            if (!(event.target instanceof Element) || event.target.closest("button, a, input, select, textarea, details, [data-no-row-toggle]")) return
+            if (window.getSelection()?.isCollapsed === false) return
+            show(selected === item.id ? undefined : item.id)
+          }}>
+          <th scope="row"><div className="shipment-tracking-actions"><TrackingNumberCopy value={item.trackingNumber} />
+            <button type="button" id={`shipment-toggle-${item.id}`} className="secondary compact" aria-expanded={selected === item.id}
+            aria-label={`تفاصيل الشحنة ${item.trackingNumber}`} title="عرض أو طي تفاصيل الشحنة"
             aria-controls={selected === item.id ? `shipment-details-${item.id}` : undefined}
             onClick={() => show(selected === item.id ? undefined : item.id)}>
-            <span aria-hidden="true">{selected === item.id ? "▾ " : "▸ "}</span><bdi>{item.trackingNumber}</bdi>
-          </button></th>
+            <span aria-hidden="true">{selected === item.id ? "▾" : "▸"}</span>
+          </button></div></th>
           <td>{item.sourceName}</td><td>{item.destinationName}</td><td><ShipmentContents items={item.contents} /></td><td><bdi>{item.dispatchedOn}</bdi></td>
           <td><span className={`shipment-status${item.status === "delivered" ? " shipment-status-delivered" : ""}`}>{labels[item.status]}</span>{item.receivedAt !== null && <small className="table-note">الاستلام مؤكّد</small>}</td>
           <td>{item.lastEvent.description}<small className="table-note">{item.lastEvent.location}{item.lastEvent.location && " · "}
