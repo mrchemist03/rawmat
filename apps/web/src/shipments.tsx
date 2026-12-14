@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { FormEvent, ReactNode } from "react"
 import {
-  aramexTrackingUrl, formatShipmentContent, purchaseBranchListSchema, shipmentDetailSchema, shipmentIdSchema, shipmentInputSchema,
+  aramexTrackingUrl, formatShipmentContent, shipmentDetailSchema, shipmentEntryDefaultsSchema, shipmentIdSchema, shipmentInputSchema,
   shipmentListSchema, shipmentReceiptSchema, shipmentStatus, shipmentStatusLabels as labels, shipmentUpdateSchema,
   trackingNumberSchema,
 } from "@rawmat/shared"
@@ -10,6 +10,7 @@ import { rejection, request, unavailable } from "./api"
 import { Lookup, materialOptions } from "./lookup"
 import { EditorActions, Listing, useCollection, useEditor } from "./management"
 import { CsvExport } from "./csv-export"
+import { ShipmentBranchPicker } from "./shipment-branch-picker"
 
 const path = "/api/shipments"
 const dateTime = new Intl.DateTimeFormat("ar-u-ca-gregory-nu-latn", {
@@ -25,7 +26,12 @@ const trackingNotes = {
 type Item = { key: number; kind: "material" | "description"; material?: ReferenceOption; description: string; quantity: string }
 
 function emptyItem(key: number): Item {
-  return { key, kind: "material", description: "", quantity: "" }
+  return { key, kind: "description", description: "", quantity: "" }
+}
+
+function localToday() {
+  const today = new Date()
+  return [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((part) => String(part).padStart(2, "0")).join("-")
 }
 
 function ShipmentEditor({ initial, onClose, onSaved }: {
@@ -36,7 +42,7 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
     onSaved(shipmentIdSchema.parse(await response.json()).id, response.status === 200, trackingNumberSchema.parse(trackingNumber))
   })
   const editData = initial?.edit
-  const [source, setSource] = useState<ReferenceOption | undefined>(initial && editData
+  const [selectedSource, setSource] = useState<ReferenceOption | undefined>(initial && editData
     ? { id: editData.sourceId, name: initial.sourceName } : undefined)
   const [destination, setDestination] = useState<ReferenceOption | undefined>(initial && editData
     ? { id: editData.destinationId, name: initial.destinationName } : undefined)
@@ -48,24 +54,39 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
   }) : [emptyItem(0)])
   const [nextKey, setNextKey] = useState(initial?.items.length ?? 1)
   const [trackingNumber, setTrackingNumber] = useState(initial?.trackingNumber ?? "")
-  const [opening, setOpening] = useState(false)
+  const [dispatchDate] = useState(() => initial?.dispatchedOn ?? localToday())
+  const [defaults, setDefaults] = useState<ReturnType<typeof shipmentEntryDefaultsSchema.parse>>()
+  const [existing, setExisting] = useState<{ id: string; number: string }>()
+  const focusItem = useRef<number | undefined>(undefined)
+  const suggestedSource = defaults?.source
+  const source = selectedSource ?? (suggestedSource?.id !== destination?.id ? suggestedSource ?? undefined : undefined)
+  const normalizedTracking = trackingNumber.toUpperCase()
+  const duplicate = existing?.number === normalizedTracking ? existing : undefined
 
-  async function openExisting() {
-    const parsed = trackingNumberSchema.safeParse(trackingNumber)
-    if (!parsed.success) return editor.setError("أدخل رقم تتبع صالحًا.")
-    setOpening(true)
-    editor.setError("")
-    try {
-      const response = await request(`${path}/tracking/${encodeURIComponent(parsed.data)}`)
-      if (response.status === 404) return editor.setError("لا توجد شحنة بهذا الرقم. أكمل البيانات لتسجيلها.")
-      if (!response.ok) throw new Error()
-      onSaved(shipmentIdSchema.parse(await response.json()).id, true, parsed.data)
-    } catch {
-      editor.setError(unavailable)
-    } finally {
-      setOpening(false)
-    }
-  }
+  useEffect(() => {
+    if (initial) return
+    const controller = new AbortController()
+    request(`${path}/entry-defaults`, undefined, "GET", controller.signal).then(async (response) => {
+      if (!response.ok) return
+      const data = shipmentEntryDefaultsSchema.parse(await response.json())
+      if (!controller.signal.aborted) setDefaults(data)
+    }).catch(() => { /* The form remains usable with explicit branch selections. */ })
+    return () => controller.abort()
+  }, [initial])
+
+  useEffect(() => {
+    if (initial || !trackingNumberSchema.safeParse(normalizedTracking).success) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await request(`${path}/tracking/${encodeURIComponent(normalizedTracking)}`, undefined, "GET", controller.signal)
+        if (!response.ok) return
+        const { id } = shipmentIdSchema.parse(await response.json())
+        if (!controller.signal.aborted) setExisting({ id, number: normalizedTracking })
+      } catch { /* The server also checks for duplicates when saving. */ }
+    }, 300)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [initial, normalizedTracking])
 
   function edit(key: number, changes: Partial<Item>) {
     setItems((current) => current.map((item) => item.key === key ? { ...item, ...changes } : item))
@@ -73,7 +94,7 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (opening || editor.busy) return
+    if (editor.busy) return
     const fields = new FormData(event.currentTarget)
     const parsed = shipmentInputSchema.safeParse({
       trackingNumber: fields.get("trackingNumber"), sourceId: source?.id,
@@ -89,17 +110,28 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
   return <section className="editor">
     <h2>{initial ? "تعديل بيانات الشحنة" : "إضافة شحنة أراميكس"}</h2>
     <form onSubmit={submit}>
-      <label>رقم التتبع<input name="trackingNumber" dir="ltr" autoComplete="off" minLength={5} maxLength={32}
-        value={trackingNumber} onChange={(event) => setTrackingNumber(event.target.value)} disabled={opening}
+      <label>رقم التتبع<input name="trackingNumber" dir="ltr" autoComplete="off" autoFocus={!initial} minLength={5}
+        value={trackingNumber} onChange={(event) => {
+          const value = event.target.value.replace(/\s+/gu, "")
+          if (value.toUpperCase() !== normalizedTracking) setExisting(undefined)
+          setTrackingNumber(value)
+        }}
+        disabled={editor.busy}
         pattern="[A-Za-z0-9]{5,32}" required /></label>
-      {!initial && <div className="actions"><button type="button" className="secondary" disabled={opening || editor.busy}
-        onClick={() => void openExisting()}>فتح شحنة مسجّلة</button></div>}
+      {duplicate && <div className="actions purchase-actions">
+        <p role="status">رقم التتبع مسجّل سابقًا.</p>
+        <button type="button" className="secondary" disabled={editor.busy}
+          onClick={() => onSaved(duplicate.id, true, duplicate.number)}>فتح شحنة مسجّلة</button>
+      </div>}
       {initial && trackingNumber.trim().toUpperCase() !== initial.trackingNumber &&
         <p role="status">سيبدأ التتبع من جديد للرقم المصحّح.</p>}
-      <Lookup label="شعبة المصدر" endpoint={path + "/branches"} schema={purchaseBranchListSchema} value={source} select={setSource} />
-      <Lookup label="شعبة الوجهة" endpoint={path + "/branches"} schema={purchaseBranchListSchema}
-        value={destination} select={setDestination} />
-      <label>تاريخ الإرسال<input name="dispatchedOn" type="date" defaultValue={initial?.dispatchedOn} required /></label>
+      <ShipmentBranchPicker label="شعبة المصدر" value={source} select={(branch) => {
+        setSource(branch)
+        if (destination?.id === branch.id) setDestination(undefined)
+      }} />
+      <ShipmentBranchPicker label="شعبة الوجهة" value={destination} select={setDestination}
+        exclude={source?.id} recent={defaults?.recentDestinations} />
+      <label>تاريخ الإرسال<input name="dispatchedOn" type="date" defaultValue={dispatchDate} required /></label>
       <fieldset className="purchase-items">
         <legend>محتويات الشحنة</legend>
         {items.map((item, index) => <div key={item.key} className="purchase-item">
@@ -109,7 +141,9 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
           {item.kind === "material"
             ? <Lookup label={`المادة ${index + 1}`} endpoint="/api/materials" schema={materialOptions} value={item.material}
               select={(material) => edit(item.key, { material })} />
-            : <label>الوصف {index + 1}<input value={item.description} maxLength={250} required
+            : <label>الوصف {index + 1}<input value={item.description} maxLength={250} required ref={(input) => {
+              if (input && focusItem.current === item.key) { focusItem.current = undefined; input.focus() }
+            }}
               onChange={(event) => edit(item.key, { description: event.target.value })} /></label>}
           <label>الكمية {index + 1}<input type="text" inputMode="decimal" maxLength={338} pattern="[0-9]+([.][0-9]*)?|[.][0-9]+" dir="ltr" required
             value={item.quantity} onChange={(event) => edit(item.key, { quantity: event.target.value })} /></label>
@@ -117,11 +151,12 @@ function ShipmentEditor({ initial, onClose, onSaved }: {
             onClick={() => setItems((current) => current.filter(({ key }) => key !== item.key))}>إزالة البند</button>}
         </div>)}
         {items.length < 100 && <button type="button" className="secondary" onClick={() => {
+          focusItem.current = nextKey
           setItems((current) => [...current, emptyItem(nextKey)])
           setNextKey(nextKey + 1)
         }}>إضافة بند</button>}
       </fieldset>
-      <EditorActions {...editor} busy={editor.busy || opening} onClose={onClose} />
+      <EditorActions {...editor} onClose={onClose} />
     </form>
   </section>
 }

@@ -1,6 +1,6 @@
 import {
   formatShipmentContent,
-  listQuerySchema, purchaseBranchListSchema, shipmentDetailSchema, shipmentEditSchema, shipmentIdSchema, shipmentInputSchema,
+  listQuerySchema, purchaseBranchListSchema, shipmentDetailSchema, shipmentEditSchema, shipmentEntryDefaultsSchema, shipmentIdSchema, shipmentInputSchema,
   shipmentListSchema, shipmentQuerySchema, shipmentReceiptSchema, shipmentStatusLabels, shipmentUpdateSchema,
   trackingNumberSchema,
 } from "@rawmat/shared"
@@ -74,6 +74,12 @@ export function registerShipments(app: FastifyInstance, auth: AuthAccess, option
     const query = listQuerySchema.safeParse(request.query)
     if (!query.success) return invalid(reply)
     return purchaseBranchListSchema.parse(listActiveBranches(options.db, query.data.search ?? "", query.data.page ?? 1))
+  })
+
+  app.get("/api/shipments/entry-defaults", async (request, reply) => {
+    const actor = authorize(request, reply)
+    if (!actor) return
+    return shipmentEntryDefaultsSchema.parse(repository.entryDefaults(actor))
   })
 
   app.get("/api/shipments/export", async (request, reply) => {

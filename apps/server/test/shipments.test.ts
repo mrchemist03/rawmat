@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { parse } from "csv-parse/sync"
+import { eq } from "drizzle-orm"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -320,4 +321,24 @@ test("accepts an explicit WhatsApp choice for manual tracking and queues an unch
   expect((await post("sender", url + "/tracking", { ...changed, revision: 3, status: "delivered", notify: false })).statusCode).toBe(204)
   expect((await get("sender", url)).json()).toMatchObject({ status: "delivered", revision: 4 })
   expect(notices()).toHaveLength(2)
+})
+
+test("suggests only the signed-in user's recent active branches with an account-branch fallback", async () => {
+  const defaultsUrl = path + "/entry-defaults"
+  expect((await get("signed-out", defaultsUrl)).statusCode).toBe(404)
+  expect((await get("recipient", defaultsUrl)).json()).toEqual({
+    source: { id: destinationId, name: "الوجهة" }, recentDestinations: [],
+  })
+  const paused = randomUUID()
+  db.db.insert(branches).values({ id: paused, name: "شعبة اختبار التوقف", city: "مدينة" }).run()
+  const fixture = { ...shipment, items: [{ kind: "description", description: "مستندات", quantity: 1 }] }
+  for (const [index, [source, destination]] of [[sourceId, unrelatedId], [paused, destinationId], [paused, destinationId]].entries()) {
+    expect((await post("recipient", path, { ...fixture, sourceId: source, destinationId: destination,
+      trackingNumber: `DEFAULTBRANCH${index}` })).statusCode).toBe(201)
+  }
+  const recentDestinations = [{ id: destinationId, name: "الوجهة" }, { id: unrelatedId, name: "شعبة أخرى" }]
+  expect((await get("recipient", defaultsUrl)).json()).toEqual({ source: { id: paused, name: "شعبة اختبار التوقف" }, recentDestinations })
+  db.db.update(branches).set({ active: false }).where(eq(branches.id, paused)).run()
+  expect((await get("recipient", defaultsUrl)).json()).toEqual({ source: { id: destinationId, name: "الوجهة" }, recentDestinations })
+  expect((await get("unrelated", defaultsUrl)).json()).toEqual({ source: { id: unrelatedId, name: "شعبة أخرى" }, recentDestinations: [] })
 })

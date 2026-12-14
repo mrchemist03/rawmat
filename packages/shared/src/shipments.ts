@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { listQuerySchema } from "./management.js"
+import { referenceOptionSchema } from "./catalogue.js"
 
 export const shipmentStatus = z.enum(["registered", "picked_up", "in_transit", "out_for_delivery", "delivered", "exception", "returned"])
 export const shipmentStatusLabels: Record<z.infer<typeof shipmentStatus>, string> = {
@@ -30,6 +31,9 @@ const shipmentFields = z.strictObject({
 })
 export const shipmentInputSchema = shipmentFields.refine((row) => row.sourceId !== row.destinationId)
 export const shipmentEditSchema = shipmentFields.extend({ revision }).refine((row) => row.sourceId !== row.destinationId)
+export const shipmentEntryDefaultsSchema = z.strictObject({
+  source: referenceOptionSchema.nullable(), recentDestinations: z.array(referenceOptionSchema).max(5),
+})
 
 export const shipmentUpdateSchema = z.strictObject({
   revision, status: shipmentStatus.exclude(["registered"]), location: z.string().trim().max(120),

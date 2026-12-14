@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { pageSize, translateTrackingDescription } from "@rawmat/shared"
 import type { ShipmentContent, ShipmentEdit, ShipmentInput, ShipmentQuery, ShipmentReceipt, ShipmentUpdate } from "@rawmat/shared"
-import { and, asc, count, desc, eq, inArray, ne, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, inArray, max, ne, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import type { AppDatabase } from "../../db/database.js"
 import { auditLog, branches, materials, shipmentItems, shipments, stockMovements, trackingEvents, units } from "../../db/schema.js"
@@ -90,6 +90,22 @@ export function createShipmentRepository(db: AppDatabase, now: () => number, aut
   }
 
   return {
+    entryDefaults({ id, branchId }: Actor) {
+      const ownShipments = eq(shipments.createdBy, id)
+      const latest = db.select({ sourceId: shipments.sourceId }).from(shipments).where(ownShipments)
+        .orderBy(desc(shipments.createdAt), desc(sql`${shipments}.rowid`)).get()
+      const candidates = [...new Set([latest?.sourceId, branchId].filter((id): id is string => Boolean(id)))]
+      const activeSources = candidates.length ? db.select({ id: branches.id, name: branches.name }).from(branches)
+        .where(and(eq(branches.active, true), inArray(branches.id, candidates))).all() : []
+      const source = activeSources.find((branch) => branch.id === latest?.sourceId)
+        ?? activeSources.find((branch) => branch.id === branchId) ?? null
+      const recentDestinations = db.select({ id: branches.id, name: branches.name }).from(shipments)
+        .innerJoin(branches, eq(shipments.destinationId, branches.id)).where(and(ownShipments, eq(branches.active, true)))
+        .groupBy(branches.id, branches.name).orderBy(desc(max(shipments.createdAt)), desc(max(sql<number>`${shipments}.rowid`)))
+        .limit(5).all()
+      return { source, recentDestinations }
+    },
+
     findByTrackingNumber(trackingNumber: string) {
       return db.select({ id: shipments.id }).from(shipments).where(eq(shipments.trackingNumber, trackingNumber)).get()
     },
